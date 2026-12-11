@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { extractReceipt, parseAmount, parseDate, csvRow, csvCell, csvHeader, findCurrency } from "../src/receipt.js";
+import { extractReceipt, parseAmount, parseDate, csvRow, csvCell, csvHeader, findCurrency, countryMarkers, checkCountry } from "../src/receipt.js";
 import { cleanText } from "../src/clean.js";
 
 const testset = (name) => readFileSync(new URL(`../testset/images/${name}`, import.meta.url), "utf8");
@@ -36,9 +36,11 @@ test("parseDate reads day-first and year-first dates and checks them", () => {
 for (const id of ["09-receipt-jod", "10-receipt-sar-indic", "13-noisy-receipt"]) {
   test(`all fields from the true text of ${id}`, () => {
     const expected = JSON.parse(testset(`${id}.fields.json`));
-    const got = extractReceipt(testset(`${id}.gt.txt`));
-    assert.deepEqual({ ...got, warnings: undefined }, { ...expected, warnings: undefined });
-    assert.deepEqual(got.warnings, []);
+    const { warnings, currencyText, currencyNote, ...got } = extractReceipt(testset(`${id}.gt.txt`));
+    assert.deepEqual(got, expected);
+    assert.deepEqual(warnings, []);
+    assert.equal(currencyNote, null);
+    assert.ok(currencyText);
   });
 }
 
@@ -73,7 +75,8 @@ test("currencies by name and abbreviation; a default when none is named", () => 
   assert.equal(extractReceipt("الإجمالي: 5 دينار كويتي").currency, "KWD");
   assert.equal(extractReceipt("الإجمالي: 5 د.أ").currency, "JOD");
   assert.equal(extractReceipt("الإجمالي: 5 د.إ.م").currency, "AED");
-  assert.equal(extractReceipt("الإجمالي: 5 درهم").currency, "AED");
+  assert.equal(extractReceipt("الإجمالي: 5 درهم إماراتي").currency, "AED");
+  assert.equal(extractReceipt("الإجمالي: 5 درهم مغربي").currency, "MAD");
   assert.equal(extractReceipt("الإجمالي: 5 ريال قطري").currency, "QAR");
   assert.equal(extractReceipt("Total: 5 USD").currency, "USD");
   assert.equal(extractReceipt("الإجمالي: 5").currency, null);
@@ -166,4 +169,131 @@ test("a CSV cell that starts with a line break or spaces before = is still prote
   assert.equal(csvCell("  =1+2"), `"'  =1+2"`);
   assert.equal(csvCell("\r\n@SUM(A1)"), `"' @SUM(A1)"`);
   assert.equal(csvCell("مخبز = خبز"), `"مخبز = خبز"`);
+});
+
+// A plain dirham (درهم, DH, Dhs) is used in the UAE (AED) and in Morocco (MAD). Every receipt and
+// phone number below is made up.
+const dirham = (t, o) => {
+  const r = extractReceipt(t, o);
+  return { currency: r.currency, currencyText: r.currencyText, note: r.currencyNote, warnings: r.warnings };
+};
+const PLAIN = "متجر المثال\nالتاريخ: 01/03/2026\nالإجمالي: 50.00 درهم";
+
+test("dirham: an explicit country AE gives AED and MA gives MAD, in any case", () => {
+  const ae = dirham(PLAIN, { country: "AE" });
+  assert.equal(ae.currency, "AED");
+  assert.equal(ae.currencyText, "درهم");
+  assert.match(ae.note, /read as AED because the country is AE/);
+  assert.deepEqual(ae.warnings, []);
+  const ma = dirham(PLAIN, { country: "ma" });
+  assert.equal(ma.currency, "MAD");
+  assert.match(ma.note, /read as MAD because the country is MA/);
+  assert.equal(checkCountry(" ae "), "AE");
+  assert.equal(checkCountry(""), null);
+  assert.equal(checkCountry(null), null);
+});
+
+test("dirham: an explicit country wins over signs in the text", () => {
+  assert.equal(dirham("متجر دبي\nالإجمالي: 50 درهم", { country: "MA" }).currency, "MAD");
+  assert.equal(dirham("متجر الرباط\nالإجمالي: 50 درهم", { country: "AE" }).currency, "AED");
+});
+
+test("dirham: an unknown country code is refused", () => {
+  assert.throws(() => extractReceipt(PLAIN, { country: "SA" }), { name: "RangeError", message: /Unknown country: SA\. Use AE or MA/ });
+  assert.throws(() => extractReceipt(PLAIN, { country: "Morocco" }), RangeError);
+});
+
+test("dirham: MA is inferred from each kind of Moroccan sign", () => {
+  const cases = [
+    ["متجر المثال\nالإجمالي: 50.00 درهم\nشكراً، د.م.", "د.م."],
+    ["متجر المثال\nالإجمالي: 50.00 درهم\nPaid in MAD", "MAD"],
+    ["متجر المثال - المغرب\nالإجمالي: 50.00 درهم", "المغرب"],
+    ["متجر المثال\nالمملكة المغربية\nالإجمالي: 50.00 درهم", "المملكة المغربية"],
+    ["متجر المثال\nهاتف: +212 500 000 000\nالإجمالي: 50.00 درهم", "+212"],
+    ["متجر المثال\nهاتف: (+212) 500000000\nالإجمالي: 50.00 درهم", "+212"],
+    ["متجر المثال\nwww.example.ma\nالإجمالي: 50.00 درهم", ".ma"],
+    ["متجر المثال\nالدار البيضاء\nالإجمالي: 50.00 درهم", "الدار البيضاء"],
+    ["متجر المثال، الرباط\nالإجمالي: 50.00 درهم", "الرباط"],
+    ["متجر المثال - مراكش\nالإجمالي: 50.00 درهم", "مراكش"],
+    ["متجر المثال، فاس\nالإجمالي: 50.00 درهم", "فاس"],
+    ["متجر المثال، طنجة\nالإجمالي: 50.00 درهم", "طنجة"],
+    ["متجر المثال، أكادير\nالإجمالي: 50.00 درهم", "أكادير"],
+    ["Boutique Exemple, Casablanca\nTotal 50,00 DH", "Casablanca"],
+  ];
+  for (const [text, sign] of cases) {
+    const r = dirham(text);
+    assert.equal(r.currency, "MAD", text);
+    assert.match(r.note, /read as MAD from signs of Morocco/, text);
+    assert.ok(r.note.includes(sign), `${text}: ${r.note}`);
+    assert.ok(!r.warnings.some((w) => w.includes("dirham")), text);
+  }
+});
+
+test("dirham: AE is inferred from each kind of Emirati sign", () => {
+  const cases = [
+    ["متجر المثال\nالإجمالي: 50.00 درهم\nالمبلغ بـ د.إ", "د.إ"],
+    ["متجر المثال\nالإجمالي: 50.00 درهم\nPaid in AED", "AED"],
+    ["متجر المثال - الإمارات\nالإجمالي: 50.00 درهم", "الإمارات"],
+    ["متجر المثال\nالإمارات العربية المتحدة\nالإجمالي: 50.00 درهم", "الإمارات العربية المتحدة"],
+    ["متجر المثال\nهاتف: +971 4 000 0000\nالإجمالي: 50.00 درهم", "+971"],
+    ["متجر المثال\nwww.example.ae\nالإجمالي: 50.00 درهم", ".ae"],
+    ["متجر المثال، دبي\nالإجمالي: 50.00 درهم", "دبي"],
+    ["متجر المثال، أبوظبي\nالإجمالي: 50.00 درهم", "أبوظبي"],
+    ["متجر المثال، الشارقة\nالإجمالي: 50.00 درهم", "الشارقة"],
+    ["متجر المثال، عجمان\nالإجمالي: 50.00 درهم", "عجمان"],
+    ["متجر المثال، العين\nالإجمالي: 50.00 درهم", "العين"],
+    ["Example Store, Dubai\nTotal Dhs 50.00", "Dubai"],
+  ];
+  for (const [text, sign] of cases) {
+    const r = dirham(text);
+    assert.equal(r.currency, "AED", text);
+    assert.match(r.note, /read as AED from signs of the UAE/, text);
+    assert.ok(r.note.includes(sign), `${text}: ${r.note}`);
+  }
+});
+
+test("dirham: signs of both countries leave the currency unknown", () => {
+  const r = dirham("متجر المثال، دبي\nفرع الدار البيضاء\nالإجمالي: 50.00 درهم");
+  assert.equal(r.currency, null);
+  assert.equal(r.currencyText, "درهم");
+  assert.match(r.note, /points to both countries \(UAE: دبي; Morocco: الدار البيضاء\)/);
+  assert.ok(r.warnings.includes(r.note));
+  const phones = dirham("Shop\nTel +971 4 000 0000 / +212 500 000 000\nTotal 50.00 DH");
+  assert.equal(phones.currency, null);
+  assert.equal(phones.currencyText, "DH");
+});
+
+test("dirham: no country and no signs leave the currency unknown, with the word kept", () => {
+  for (const [text, written] of [[PLAIN, "درهم"], ["Shop\nTotal 50.00 DH", "DH"], ["Shop\nTotal Dhs. 50.00", "Dhs."], ["متجر\nالإجمالي: 50 دراهم", "دراهم"]]) {
+    const r = dirham(text);
+    assert.equal(r.currency, null, text);
+    assert.equal(r.currencyText, written, text);
+    assert.match(r.note, /may be the UAE dirham \(AED\) or the Moroccan dirham \(MAD\), and the text does not say which country/, text);
+    assert.ok(r.warnings.includes(r.note), text);
+  }
+  // A default currency is only for text that names no currency at all.
+  assert.equal(dirham(PLAIN, { defaultCurrency: "JOD" }).currency, null);
+  // The plain dirham amount is still read.
+  assert.equal(extractReceipt(PLAIN).total, "50.00");
+});
+
+test("dirham: explicit signs on the amount resolve directly, whatever the country", () => {
+  assert.equal(dirham("متجر\nالإجمالي: 50 د.إ", { country: "MA" }).currency, "AED");
+  assert.equal(dirham("متجر\nالإجمالي: 50 د.م.", { country: "AE" }).currency, "MAD");
+  assert.equal(dirham("Shop, Rabat\nTotal 50 AED").currency, "AED");
+  assert.equal(dirham("Shop, Dubai\nTotal 50 MAD").currency, "MAD");
+  assert.equal(dirham("متجر\nالإجمالي: 5 د.إ.م").note, null);
+  assert.equal(findCurrency("المبلغ 5 درهم").code, null);
+});
+
+test("dirham: names inside other words and other numbers are not signs of a country", () => {
+  assert.deepEqual(countryMarkers("مطعم فاسد\nRabatt 10%\nرقم 2120000 و9710000\nصيدلية العينة\nفاتورة رقم 00212\nMade in Fezzan"), { AE: [], MA: [] });
+  assert.equal(dirham("مطعم فاسد\nالإجمالي: 50 درهم").currency, null);
+  assert.deepEqual(countryMarkers("+212 500\n+971 4"), { AE: ["+971"], MA: ["+212"] });
+});
+
+test("CSV: an unknown dirham keeps the word as written in the currency cell", () => {
+  const r = { ...extractReceipt(PLAIN), file: "r.png" };
+  assert.equal(csvRow(r), '"2026-03-01","متجر المثال","50.00","","درهم","r.png"');
+  assert.equal(csvRow({ ...extractReceipt(PLAIN, { country: "MA" }), file: "r.png" }), '"2026-03-01","متجر المثال","50.00","","MAD","r.png"');
 });

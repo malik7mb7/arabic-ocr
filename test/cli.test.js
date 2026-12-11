@@ -16,7 +16,7 @@ const run = async (args, opts) => {
 test("help, version and wrong usage", async () => {
   const help = (await run(["--help"])).out;
   assert.match(help, /arabic-ocr read <image\.\.\.>/);
-  for (const word of ["--max-tokens", "ARABIC_OCR_TESSERACT", "ARABIC_OCR_API_KEY"]) assert.ok(help.includes(word), word);
+  for (const word of ["--max-tokens", "--country", "ARABIC_OCR_TESSERACT", "ARABIC_OCR_API_KEY", "ARABIC_OCR_COUNTRY"]) assert.ok(help.includes(word), word);
   assert.equal((await run(["--version"])).out, `${VERSION}\n`);
   assert.equal((await run([])).code, 2);
   assert.equal((await run(["scan"])).code, 2);
@@ -93,7 +93,7 @@ test("receipt prints fields as JSON and adds rows to a CSV file", async () => {
   const r = await run(["receipt", img]);
   assert.equal(r.code, 0);
   const fields = JSON.parse(r.out);
-  assert.deepEqual({ ...fields, warnings: undefined, file: undefined }, { date: "2026-02-14", merchant: "مخبز المثال", total: "3.770", tax: "0.520", currency: "JOD", warnings: undefined, file: undefined });
+  assert.deepEqual({ ...fields, warnings: undefined, file: undefined }, { date: "2026-02-14", merchant: "مخبز المثال", total: "3.770", tax: "0.520", currency: "JOD", currencyText: "دينار", currencyNote: null, warnings: undefined, file: undefined });
 
   const csv = join(dir, "expenses.csv");
   assert.equal((await run(["receipt", img, "--csv", csv])).code, 0);
@@ -113,6 +113,52 @@ test("receipt warns about missing fields and takes a default currency", async ()
   assert.match(r.err, /no date found/);
   assert.match(r.out, /^date,merchant,total,tax,currency,file\n"","متجر","5\.000","","JOD",/);
   assert.match((await run(["receipt", "x.png", "--currency", "dinar"])).err, /three-letter code/);
+});
+
+// Made-up receipt with a plain dirham and no sign of the country.
+const DIRHAM_RECEIPT = "متجر المثال\nالتاريخ: 01/03/2026\nالإجمالي: 50.00 درهم";
+
+test("receipt: --country settles a plain dirham", async () => {
+  const dir = tempDir();
+  const img = fakeImage(dir, "r.png", DIRHAM_RECEIPT);
+  const ae = await run(["receipt", img, "--country", "AE"]);
+  assert.equal(ae.code, 0);
+  assert.equal(JSON.parse(ae.out).currency, "AED");
+  const ma = JSON.parse((await run(["receipt", img, "--country", "ma"])).out);
+  assert.equal(ma.currency, "MAD");
+  assert.equal(ma.currencyText, "درهم");
+  assert.match(ma.currencyNote, /because the country is MA/);
+});
+
+test("receipt: ARABIC_OCR_COUNTRY is the default, and --country wins over it", async () => {
+  const dir = tempDir();
+  const img = fakeImage(dir, "r.png", DIRHAM_RECEIPT);
+  const env = { ARABIC_OCR_COUNTRY: "MA" };
+  assert.equal(JSON.parse((await run(["receipt", img], { env })).out).currency, "MAD");
+  assert.equal(JSON.parse((await run(["receipt", img, "--country", "AE"], { env })).out).currency, "AED");
+  assert.equal(JSON.parse((await run(["receipt", img], { env: { ARABIC_OCR_COUNTRY: "" } })).out).currency, null);
+  // An explicit country wins over signs in the text.
+  const dubai = fakeImage(dir, "d.png", `${DIRHAM_RECEIPT}\nدبي`);
+  assert.equal(JSON.parse((await run(["receipt", dubai], { env })).out).currency, "MAD");
+});
+
+test("receipt: without a country, signs in the text decide, and none leaves the currency unknown", async () => {
+  const dir = tempDir();
+  const tangier = fakeImage(dir, "t.png", `${DIRHAM_RECEIPT}\nهاتف: +212 500 000 000`);
+  assert.equal(JSON.parse((await run(["receipt", tangier])).out).currency, "MAD");
+  const plain = await run(["receipt", fakeImage(dir, "p.png", DIRHAM_RECEIPT), "--format", "csv"]);
+  assert.equal(plain.code, 0);
+  assert.match(plain.err, /may be the UAE dirham \(AED\) or the Moroccan dirham \(MAD\)/);
+  assert.match(plain.out, /\n"2026-03-01","متجر المثال","50\.00","","درهم",/);
+});
+
+test("receipt: an unknown country code is a usage error", async () => {
+  const bad = await run(["receipt", "x.png", "--country", "SA"]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /--country must be AE or MA \(the UAE or Morocco\), not "SA"/);
+  const env = await run(["receipt", "x.png"], { env: { ARABIC_OCR_COUNTRY: "Morocco" } });
+  assert.equal(env.code, 2);
+  assert.match(env.err, /ARABIC_OCR_COUNTRY must be AE or MA/);
 });
 
 test("clean reads standard input or a file", async () => {

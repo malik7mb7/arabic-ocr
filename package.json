@@ -1,6 +1,6 @@
 {
   "name": "arabic-ocr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read Arabic text from scanned pages and photos on your own machine, with Tesseract or a local vision model, and clean the result. Receipts to CSV. Zero dependencies.",
   "keywords": [
     "arabic",

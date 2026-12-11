@@ -22,15 +22,19 @@ const SKIP_MERCHANT = new RegExp(`فاتوره|ايصال|التاريخ|تار�
 
 // Currency names, abbreviations, codes and signs, matched on the text as written (hamza kept,
 // so د.أ is the Jordanian dinar and د.إ the UAE dirham). Codes must stand alone ("Raed" is not AED).
-// A plain "riyal" or "dinar" means the most common one, and "dirham" means the UAE dirham; see README.
+// A plain "riyal" or "dinar" means the most common one. A plain "dirham" (درهم, DH, Dhs) is used in
+// both the UAE (AED) and Morocco (MAD): it gets the code DIRHAM here and is settled by country; see README.
 const ABBR = (a, b) => `(?<!\\p{L})${a}\\s?\\.\\s?${b}(?!\\p{L})`;
 const code = (c) => `(?<![a-z])${c}(?![a-z])`;
+const DIRHAM = "DIRHAM";
 const CURRENCIES = [
   ["KWD", `دينار كويتي|${ABBR("د", "ك")}|${code("kwd")}`],
   ["BHD", `دينار بحريني|${ABBR("د", "ب")}|${code("bhd")}`],
   ["IQD", `دينار عراقي|${ABBR("د", "ع")}|${code("iqd")}`],
   ["JOD", `دينار(?: [أا]ردني)?|${ABBR("د", "أ")}|${code("jod")}`],
-  ["AED", `درهم(?: [إا]ماراتي)?|${ABBR("د", "إ")}|${code("aed")}`],
+  ["AED", `درهم [إا]ماراتي|${ABBR("د", "إ")}|${code("aed")}`],
+  ["MAD", `درهم مغربي|${ABBR("د", "م")}\\.?|${code("mad")}`],
+  [DIRHAM, `دراهم|درهم|${code("dhs?\\.?")}`],
   ["QAR", `ريال قطري|${ABBR("ر", "ق")}|${code("qar")}`],
   ["OMR", `ريال عماني|${ABBR("ر", "ع")}|${code("omr")}`],
   ["SAR", `ريال(?: سعودي)?|${ABBR("ر", "س")}|${code("sar")}`],
@@ -39,8 +43,8 @@ const CURRENCIES = [
   ["EUR", `يورو|${code("eur")}|€`],
 ].map(([c, re]) => [c, new RegExp(re, "giu")]);
 
-/** The first currency named in a text: { code, index } or null. When two start at the same place, the longer wins. */
-export function findCurrency(text) {
+// The first currency in a text, with its position and length. When two start at the same place, the longer wins.
+function matchCurrency(text) {
   const s = String(text).toLowerCase();
   let best = null;
   for (const [c, re] of CURRENCIES) {
@@ -49,7 +53,100 @@ export function findCurrency(text) {
       if (!best || m.index < best.index || (m.index === best.index && m[0].length > best.length)) best = { code: c, index: m.index, length: m[0].length };
     }
   }
-  return best && { code: best.code, index: best.index };
+  return best;
+}
+
+/**
+ * The first currency named in a text: { code, index } or null.
+ * A plain dirham (درهم, DH, Dhs) has the code null, because it may be AED or MAD.
+ */
+export function findCurrency(text) {
+  const best = matchCurrency(text);
+  return best && { code: best.code === DIRHAM ? null : best.code, index: best.index };
+}
+
+// Countries that settle a plain dirham, and the signs in a receipt that point to each one.
+export const COUNTRIES = Object.freeze(["AE", "MA"]);
+const DIRHAM_OF = { AE: "AED", MA: "MAD" };
+const COUNTRY_NAME = { AE: "the UAE", MA: "Morocco" };
+
+// Each marker: [country, label for the note or null to show the text as written, pattern, on].
+// "key" patterns are matched on the normalized key (diacritics gone; alef, taa marbuta and hamza made
+// uniform), "raw" ones on the text in lower case. Names must stand alone, so فاس is not in فاسد.
+const word = (w) => `(?<![\\p{L}\\p{N}])(?:${w})(?![\\p{L}\\p{N}])`;
+const phone = (cc) => `(?<![\\d+])\\+\\s?\\(?${cc}\\)?(?=[\\s\\d-])`;
+const domain = (tld) => `(?<=[a-z0-9-])\\.${tld}(?![a-z0-9-])`;
+const MARKERS = [
+  ["MA", "د.م.", ABBR("د", "م"), "raw"],
+  ["MA", "MAD", code("mad"), "raw"],
+  ["MA", "+212", phone("212"), "raw"],
+  ["MA", ".ma", domain("ma"), "raw"],
+  ["MA", "المملكة المغربية", word("المملكه المغربيه"), "key"],
+  ["MA", "المغرب", word("المغرب"), "key"],
+  ["MA", "الدار البيضاء", word("الدار البيضاء"), "key"],
+  ["MA", "الرباط", word("الرباط"), "key"],
+  ["MA", "مراكش", word("مراكش"), "key"],
+  ["MA", "فاس", word("فاس"), "key"],
+  ["MA", "طنجة", word("طنجه"), "key"],
+  ["MA", "أكادير", word("اكادير"), "key"],
+  ["MA", "مكناس", word("مكناس"), "key"],
+  ["MA", null, word("morocco|royaume du maroc|maroc|casablanca|rabat|marrakech|marrakesh|tanger|tangier|agadir|meknes|meknès|fès|fes|fez"), "raw"],
+  ["AE", "د.إ", ABBR("د", "إ"), "raw"],
+  ["AE", "AED", code("aed"), "raw"],
+  ["AE", "+971", phone("971"), "raw"],
+  ["AE", ".ae", domain("ae"), "raw"],
+  ["AE", "الإمارات العربية المتحدة", word("الامارات العربيه المتحده"), "key"],
+  ["AE", "الإمارات", word("الامارات"), "key"],
+  ["AE", "دبي", word("دبي"), "key"],
+  ["AE", "أبوظبي", word("ابوظبي|ابو ظبي"), "key"],
+  ["AE", "الشارقة", word("الشارقه"), "key"],
+  ["AE", "عجمان", word("عجمان"), "key"],
+  ["AE", "العين", word("العين"), "key"],
+  ["AE", "رأس الخيمة", word("راس الخيمه"), "key"],
+  ["AE", "الفجيرة", word("الفجيره"), "key"],
+  ["AE", "أم القيوين", word("ام القيوين"), "key"],
+  ["AE", null, word("united arab emirates|u\\.a\\.e\\.?|uae|dubai|abu dhabi|sharjah|ajman|al ain|ras al khaimah|fujairah|umm al quwain"), "raw"],
+].map(([country, label, re, on]) => ({ country, label, re: new RegExp(re, "u"), on }));
+
+/**
+ * The signs of a country in a receipt text: the dirham signs د.م. and د.إ, the codes MAD and AED,
+ * phone codes, web addresses, and country and city names. Returns { AE: [...], MA: [...] }.
+ */
+export function countryMarkers(text) {
+  const hits = { AE: [], MA: [] };
+  const written = prepare(text);
+  const raw = written.toLowerCase();
+  const k = key(raw);
+  for (const { country, label, re, on } of MARKERS) {
+    const m = (on === "raw" ? raw : k).match(re);
+    if (!m) continue;
+    // Latin names are shown as written; lower case keeps the length, so the position fits.
+    const shown = label ?? written.slice(m.index, m.index + m[0].length);
+    if (!hits[country].includes(shown)) hits[country].push(shown);
+  }
+  return hits;
+}
+
+/** Check a country code: "AE", "MA" (any case), or null/undefined/"" for none. Returns "AE", "MA" or null. */
+export function checkCountry(country) {
+  if (country === null || country === undefined || country === "") return null;
+  const c = String(country).trim().toUpperCase();
+  if (!COUNTRIES.includes(c)) throw new RangeError(`Unknown country: ${country}. Use ${COUNTRIES.join(" or ")}`);
+  return c;
+}
+
+// Settle a plain dirham: an explicit country first, then the signs in the text. Never a guess.
+function settleDirham(written, text, country) {
+  if (country) return { currency: DIRHAM_OF[country], note: `"${written}" is read as ${DIRHAM_OF[country]} because the country is ${country}.` };
+  const hits = countryMarkers(text);
+  const both = `"${written}" may be the UAE dirham (AED) or the Moroccan dirham (MAD)`;
+  if (hits.AE.length && hits.MA.length) {
+    return { currency: null, note: `${both}, and the text points to both countries (UAE: ${hits.AE.join(", ")}; Morocco: ${hits.MA.join(", ")}). Set the country, AE or MA.` };
+  }
+  for (const c of COUNTRIES) {
+    if (hits[c].length) return { currency: DIRHAM_OF[c], note: `"${written}" is read as ${DIRHAM_OF[c]} from signs of ${COUNTRY_NAME[c]} in the text: ${hits[c].join(", ")}.` };
+  }
+  return { currency: null, note: `${both}, and the text does not say which country. Set the country, AE or MA.` };
 }
 
 // Western digits, and the Arabic decimal (٫), thousands (٬) and comma (، between digits) signs as . and ,
@@ -151,10 +248,13 @@ export function parseDate(line, { shortYear = false } = {}) {
 const isTaxTotal = (k) => TAX.test(k) && !INCLUSIVE.test(k);
 
 /**
- * Extract receipt fields from OCR text. Returns { date, merchant, total, tax, currency, warnings }.
+ * Extract receipt fields from OCR text.
+ * Returns { date, merchant, total, tax, currency, currencyText, currencyNote, warnings }.
  * Missing fields are null. `defaultCurrency` is used when the text names no currency.
+ * `country` ("AE" or "MA") settles a plain dirham; without it, the text is searched for signs of a country.
  */
-export function extractReceipt(text, { defaultCurrency = null } = {}) {
+export function extractReceipt(text, { defaultCurrency = null, country = null } = {}) {
+  country = checkCountry(country);
   const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const keyed = lines.map((l) => ({ line: l, k: key(l) }));
   const warnings = [];
@@ -171,7 +271,15 @@ export function extractReceipt(text, { defaultCurrency = null } = {}) {
     }
   }
 
-  const currency = findCurrency(prepare(lines.join("\n")))?.code ?? defaultCurrency;
+  const all = prepare(lines.join("\n"));
+  const found = matchCurrency(all);
+  let currency = found?.code ?? defaultCurrency;
+  const currencyText = found ? all.slice(found.index, found.index + found.length).trim() : null;
+  let currencyNote = null;
+  if (found?.code === DIRHAM) {
+    ({ currency, note: currencyNote } = settleDirham(currencyText, all, country));
+    if (!currency) warnings.push(currencyNote);
+  }
   const three = THREE_DECIMALS.has(currency);
 
   let total = null;
@@ -201,7 +309,7 @@ export function extractReceipt(text, { defaultCurrency = null } = {}) {
 
   if (total && tax && Number(tax) > Number(total)) warnings.push("tax is larger than the total; check the numbers");
   if (!date) warnings.push("no date found");
-  return { date, merchant, total, tax, currency, warnings };
+  return { date, merchant, total, tax, currency, currencyText, currencyNote, warnings };
 }
 
 /** One CSV cell: always quoted; a leading = + - @ tab or CR gets a ' so spreadsheets do not run it as a formula. */
@@ -213,9 +321,13 @@ export function csvCell(value) {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-/** A CSV line for one receipt, in CSV_COLUMNS order. */
+/**
+ * A CSV line for one receipt, in CSV_COLUMNS order. When the currency is not settled (a plain
+ * dirham with no country), the currency cell holds the word as written, such as درهم, not a code.
+ */
 export function csvRow(fields) {
-  return CSV_COLUMNS.map((c) => csvCell(fields[c])).join(",");
+  const row = { ...fields, currency: fields.currency ?? fields.currencyText ?? null };
+  return CSV_COLUMNS.map((c) => csvCell(row[c])).join(",");
 }
 
 export function csvHeader() {

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { readFile, writeFile, appendFile, stat } from "node:fs/promises";
 import { createEngine, readImages, makePdf, ENGINES } from "./ocr.js";
 import { cleanText, DIGIT_MODES, REVERSED_MODES } from "./clean.js";
-import { extractReceipt, csvRow, csvHeader, CSV_COLUMNS } from "./receipt.js";
+import { extractReceipt, csvRow, csvHeader, CSV_COLUMNS, COUNTRIES } from "./receipt.js";
 import { runBench, formatBench } from "./bench.js";
 import { listLanguages, DEFAULT_LANG } from "./engines/tesseract.js";
 import { listVisionModels, DEFAULT_MODEL, DEFAULT_URLS } from "./engines/vision.js";
@@ -50,6 +50,9 @@ Output options:
   --force               Replace --out if it exists
   --csv <file>          receipt: add one row per image to this CSV file (made if missing)
   --currency <code>     receipt: currency when the text names none, like JOD
+  --country <code>      receipt: AE or MA, the country of a plain dirham (درهم, DH, Dhs):
+                        AE gives AED, MA gives MAD. Without it, the receipt text is searched
+                        for signs of the country; if there are none, the currency stays unknown
   --json                bench and doctor: print JSON
   -h, --help            Show this help
   -v, --version         Show the version
@@ -58,6 +61,7 @@ Environment variables:
   ARABIC_OCR_TESSERACT  Full path to the tesseract program (same as --tesseract)
   ARABIC_OCR_API_KEY    Key sent to the local model server, if it needs one
   ARABIC_OCR_TEMP       Folder for temporary copies (Windows: needed when the temp path is not plain A-Z)
+  ARABIC_OCR_COUNTRY    receipt: default for --country (AE or MA); --country takes precedence
 
 Documents stay on this machine: tesseract runs locally, and model servers must be on localhost.`;
 
@@ -80,6 +84,7 @@ const OPTIONS = {
   force: { type: "boolean" },
   csv: { type: "string" },
   currency: { type: "string" },
+  country: { type: "string" },
   json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
@@ -174,14 +179,25 @@ async function cmdRead(files, v, io) {
   return 0;
 }
 
+// The country of a plain dirham: --country, else ARABIC_OCR_COUNTRY, else none (the text decides).
+function receiptCountry(v, io) {
+  const env = io.env?.ARABIC_OCR_COUNTRY || undefined;
+  const [name, value] = v.country !== undefined ? ["--country", v.country] : ["ARABIC_OCR_COUNTRY", env];
+  if (value === undefined) return null;
+  const c = value.trim().toUpperCase();
+  if (!COUNTRIES.includes(c)) throw new UsageError(`${name} must be ${COUNTRIES.join(" or ")} (the UAE or Morocco), not ${JSON.stringify(value)}`);
+  return c;
+}
+
 async function cmdReceipt(files, v, io) {
   const format = v.format ?? "json";
   if (!["json", "csv"].includes(format)) throw new UsageError("--format must be json or csv for receipt");
   if (!files.length) throw new UsageError("receipt needs at least one image");
   if (v.currency !== undefined && !/^[A-Z]{3}$/.test(v.currency)) throw new UsageError("--currency must be a three-letter code like JOD");
+  const country = receiptCountry(v, io);
   const engine = await createEngine(engineOptions(v, io));
   const results = await readImages(engine, files, cleanOptions(v));
-  const rows = results.map((r) => ({ ...extractReceipt(r.text, { defaultCurrency: v.currency ?? null }), file: r.file }));
+  const rows = results.map((r) => ({ ...extractReceipt(r.text, { defaultCurrency: v.currency ?? null, country }), file: r.file }));
   for (const r of rows) for (const w of r.warnings) io.stderr.write(`${r.file}: ${w}\n`);
   if (v.csv) {
     if (await exists(v.csv)) {

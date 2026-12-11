@@ -15,7 +15,7 @@ Then it fixes the problems that Arabic OCR output usually has, and turns the tex
 - **Accuracy you can check.** Measures character and word error rates (CER and WER) on a folder of images with their true texts, including your own.
 - **Private by design.** arabic-ocr uploads nothing. Model servers must be on localhost, and cloud models and proxy setups are refused. See [Privacy](#privacy) for what a local server can still do.
 
-> **Status:** version 0.1.0. The package is not published to npm. Clone the repository and run it from there.
+> **Status:** version 0.1.1. The package is not published to npm. Clone the repository and run it from there.
 
 ## Quick start
 
@@ -200,6 +200,8 @@ arabic-ocr receipt testset/images/13-noisy-receipt.png --engine ollama
   "total": "8.320",
   "tax": "0.320",
   "currency": "JOD",
+  "currencyText": "دينار",
+  "currencyNote": null,
   "warnings": [],
   "file": "testset/images/13-noisy-receipt.png"
 }
@@ -246,12 +248,14 @@ arabic-ocr receipt testset/images/09-receipt-jod.png
   "total": "3.770",
   "tax": "0.520",
   "currency": "JOD",
+  "currencyText": "دينار",
+  "currencyNote": null,
   "warnings": [],
   "file": "testset/images/09-receipt-jod.png"
 }
 ```
 
-Amounts are strings, so `3.770` keeps its three decimals. A field that cannot be read is `null`. Warnings are also printed to standard error, for example:
+Amounts are strings, so `3.770` keeps its three decimals. A field that cannot be read is `null`. `currencyText` is the currency as written in the text, and `currencyNote` explains how a plain dirham was settled, or why it was not (see [Dirham: UAE or Morocco](#dirham-uae-or-morocco)); otherwise it is `null`. Warnings are also printed to standard error, for example:
 
 ```text
 testset/images/10-receipt-sar-indic.png: no date found
@@ -287,6 +291,60 @@ date,merchant,total,tax,currency,file
 The second row is a real Tesseract misreading of a noisy receipt (the vision model read the same receipt correctly, as shown above). Check the rows before you use the totals.
 
 If the text names no currency, give one with `--currency JOD`. The rules are explained in [Receipt rules](#receipt-rules).
+
+#### Dirham: UAE or Morocco
+
+A plain dirham (<span dir="rtl">درهم</span>, `DH`, `Dhs`) is the name of two currencies: the UAE dirham (AED) and the Moroccan dirham (MAD). arabic-ocr settles it in this order, and never guesses:
+
+1. `--country AE` or `--country MA` (case-insensitive). AE gives AED and MA gives MAD.
+2. Otherwise the `ARABIC_OCR_COUNTRY` environment variable, with the same values.
+3. Otherwise signs of the country in the receipt text (listed in [Receipt rules](#receipt-rules)).
+4. If the text has signs of both countries, or none, `currency` is `null` and a warning explains why.
+
+An explicit country wins over signs in the text. On the command line, use `arabic-ocr receipt receipt.png --country MA`, or set `ARABIC_OCR_COUNTRY=MA` once for all receipts. Any other code stops the run with exit code 2, for example:
+
+```text
+--country must be AE or MA (the UAE or Morocco), not "SA"
+```
+
+The same four cases with the library, run from the repository folder:
+
+```js
+import { extractReceipt } from "./src/index.js";
+
+const receipt = "متجر المثال\nالتاريخ: 01/03/2026\nالإجمالي: 50.00 درهم";
+const pick = ({ currency, currencyText, currencyNote }) => ({ currency, currencyText, currencyNote });
+
+console.log(pick(extractReceipt(receipt)));
+console.log(pick(extractReceipt(receipt, { country: "MA" })));
+console.log(pick(extractReceipt(`${receipt}\nهاتف: +212 500 000 000`)));
+console.log(pick(extractReceipt(`متجر المثال، دبي\nفرع الدار البيضاء\nالإجمالي: 50.00 درهم`)));
+```
+
+```text
+{
+  currency: null,
+  currencyText: 'درهم',
+  currencyNote: '"درهم" may be the UAE dirham (AED) or the Moroccan dirham (MAD), and the text does not say which country. Set the country, AE or MA.'
+}
+{
+  currency: 'MAD',
+  currencyText: 'درهم',
+  currencyNote: '"درهم" is read as MAD because the country is MA.'
+}
+{
+  currency: 'MAD',
+  currencyText: 'درهم',
+  currencyNote: '"درهم" is read as MAD from signs of Morocco in the text: +212.'
+}
+{
+  currency: null,
+  currencyText: 'درهم',
+  currencyNote: '"درهم" may be the UAE dirham (AED) or the Moroccan dirham (MAD), and the text points to both countries (UAE: دبي; Morocco: الدار البيضاء). Set the country, AE or MA.'
+}
+```
+
+`DH` and `Dhs` count as a plain dirham, not as signs of Morocco, because `Dhs` is common on UAE receipts too. `--currency` does not settle a plain dirham; it applies only when the text names no currency at all.
 
 ### clean: fix Arabic text from any source
 
@@ -448,7 +506,8 @@ arabic-ocr read page-1.png page-2.png
 | `--out <file>` | screen | Write to a file. Needed for `pdf` |
 | `--force` | off | Replace the `--out` file if it exists |
 | `--csv <file>` | | receipt: add one row per image to this CSV file |
-| `--currency <code>` | | receipt: currency when the text names none, such as `JOD` |
+| `--currency <code>` | | receipt: currency when the text names none, such as `JOD`. Does not settle a plain dirham |
+| `--country <code>` | | receipt: `AE` or `MA`, the country of a plain dirham. AE gives AED, MA gives MAD. See [Dirham: UAE or Morocco](#dirham-uae-or-morocco) |
 | `--json` | off | bench and doctor: print JSON |
 | `-h`, `--help` | | Show the help |
 | `-v`, `--version` | | Show the version |
@@ -462,6 +521,7 @@ Environment variables:
 | `ARABIC_OCR_TESSERACT` | Full path to the tesseract program, when it is not on `PATH` or in the usual Windows folder. `--tesseract` takes precedence |
 | `ARABIC_OCR_API_KEY` | Bearer key for a local model server that needs one. Sent only to that server |
 | `ARABIC_OCR_TEMP` | Folder for the temporary copies Tesseract works on. On Windows, Tesseract cannot write to a path with letters outside A-Z, such as a temp folder under an Arabic user name; arabic-ocr then stops and asks you to set this to a plain path such as `C:\ocr-temp` |
+| `ARABIC_OCR_COUNTRY` | receipt: default country for a plain dirham, `AE` or `MA`. `--country` takes precedence |
 
 Tesseract is looked for in this order: `--tesseract`, `ARABIC_OCR_TESSERACT`, `tesseract` on `PATH`, and then `C:\Program Files\Tesseract-OCR` and `C:\Program Files (x86)\Tesseract-OCR` on Windows.
 
@@ -471,7 +531,7 @@ Tesseract is looked for in this order: `--tesseract`, `ARABIC_OCR_TESSERACT`, `t
 |---|---|
 | `0` | Done. A receipt with warnings still counts as done |
 | `1` | Failed: a file is missing or not a supported image, the engine could not run or answer, or `doctor` found a problem |
-| `2` | Wrong usage: an unknown command or option, a wrong option value, or an `--out` file that exists without `--force` |
+| `2` | Wrong usage: an unknown command or option, a wrong option value (including an `ARABIC_OCR_COUNTRY` other than AE or MA), or an `--out` file that exists without `--force` |
 
 Running `arabic-ocr` with no command prints the help and exits with 2.
 
@@ -504,15 +564,22 @@ The normalization and digit functions come from [arabic-kit](https://github.com/
 | `merchant` | The first line with at least three letters and no digits that is not a heading such as <span dir="rtl">فاتورة</span>, <span dir="rtl">إيصال</span>, `receipt` or a phone or tax number |
 | `total` | The last line that says <span dir="rtl">الإجمالي</span>, <span dir="rtl">المجموع الكلي</span>, <span dir="rtl">المطلوب</span>, <span dir="rtl">الصافي</span>, `total`, `grand total`, `net amount` or `amount due`. On that line, the number just before the currency is taken, else the number just after it, else the last number. Skipped: subtotals, counts (`Total items`, <span dir="rtl">عدد الأصناف</span>) and tax totals (`Total VAT`, <span dir="rtl">إجمالي الضريبة</span>), unless the line says the tax is included (<span dir="rtl">شامل الضريبة</span>, `incl. VAT`). Plain <span dir="rtl">المجموع</span> is used only when none of these is found |
 | `tax` | The amount on the first line that says <span dir="rtl">ضريبة</span>, <span dir="rtl">ض.م</span>, `VAT` or `tax` as a whole word (so `taxi` and <span dir="rtl">بيض مزارع</span> do not count), and is not a total that includes tax. Percentages such as `16%` are ignored |
-| `currency` | The currency named first in the text (see below), otherwise `--currency` |
+| `currency` | The currency named first in the text (see below), otherwise `--currency`. A plain dirham is settled by the country, or stays `null`. `currencyText` holds the currency as written, and `currencyNote` explains a plain dirham |
 
 **Dates are read day first.** `14/02/2026`, `14-02-2026` and `14.02.2026` are 14 February 2026. A year-first date such as `2026-02-14` is also read. A month-first (US) date such as `02/14/2026` is not a valid day-first date, so the field stays empty; a date such as `03/04/2026` is read as 3 April. Arabic-Indic digits are read too. Impossible dates such as 31 February are rejected.
 
-**Currencies.** Codes (`JOD`, `SAR` and so on), signs and Arabic names are recognized. Codes must stand alone, so `Raed` is not AED and `Nassar` is not SAR. When a receipt names two currencies, the one that comes first in the text wins. A plain <span dir="rtl">دينار</span> means JOD and a plain <span dir="rtl">ريال</span> means SAR; write the country to get another one, as in <span dir="rtl">دينار كويتي</span> or <span dir="rtl">ريال عماني</span>. A plain <span dir="rtl">درهم</span> is taken as the UAE dirham (AED), but Morocco's dirham (MAD) has the same name and is not recognized, so check the currency of Moroccan receipts. The abbreviations differ only in the hamza: <span dir="rtl">د.إ</span> is AED and <span dir="rtl">د.أ</span> is JOD.
+**Currencies.** Codes (`JOD`, `SAR` and so on), signs and Arabic names are recognized. Codes must stand alone, so `Raed` is not AED and `Nassar` is not SAR. When a receipt names two currencies, the one that comes first in the text wins. A plain <span dir="rtl">دينار</span> means JOD and a plain <span dir="rtl">ريال</span> means SAR; write the country to get another one, as in <span dir="rtl">دينار كويتي</span> or <span dir="rtl">ريال عماني</span>. A plain dirham (<span dir="rtl">درهم</span>, `DH`, `Dhs`) is not settled by the word: it is AED or MAD according to `--country`, then `ARABIC_OCR_COUNTRY`, then signs of the country in the text (see [Dirham: UAE or Morocco](#dirham-uae-or-morocco)). The signs are:
+
+- **Morocco:** <span dir="rtl">د.م.</span>, `MAD`, `+212`, web addresses ending in `.ma`, <span dir="rtl">المغرب</span>, <span dir="rtl">المملكة المغربية</span>, `Morocco`, `Maroc`, and the cities <span dir="rtl">الدار البيضاء</span>, <span dir="rtl">الرباط</span>, <span dir="rtl">مراكش</span>, <span dir="rtl">فاس</span>, <span dir="rtl">طنجة</span>, <span dir="rtl">أكادير</span>, <span dir="rtl">مكناس</span>, Casablanca, Rabat, Marrakech, Fes or Fez, Tangier or Tanger, Agadir and Meknes.
+- **UAE:** <span dir="rtl">د.إ</span>, `AED`, `+971`, web addresses ending in `.ae`, <span dir="rtl">الإمارات</span>, <span dir="rtl">الإمارات العربية المتحدة</span>, `UAE`, `United Arab Emirates`, and the cities <span dir="rtl">دبي</span>, <span dir="rtl">أبوظبي</span>, <span dir="rtl">الشارقة</span>, <span dir="rtl">عجمان</span>, <span dir="rtl">العين</span>, <span dir="rtl">رأس الخيمة</span>, <span dir="rtl">الفجيرة</span>, <span dir="rtl">أم القيوين</span>, Dubai, Abu Dhabi, Sharjah, Ajman, Al Ain, Ras Al Khaimah, Fujairah and Umm Al Quwain.
+
+Signs of both countries, or none, leave `currency` empty. An explicit sign on the amount always wins, whatever the country. The abbreviations differ only in the hamza: <span dir="rtl">د.إ</span> is AED and <span dir="rtl">د.أ</span> is JOD.
 
 | Code | Arabic words and signs |
 |---|---|
-| `AED` | <span dir="rtl">درهم</span> (may be MAD, see above), <span dir="rtl">د.إ</span> |
+| `AED` | <span dir="rtl">درهم إماراتي</span>, <span dir="rtl">د.إ</span>, `AED` |
+| `MAD` | <span dir="rtl">درهم مغربي</span>, <span dir="rtl">د.م.</span>, `MAD` |
+| AED or MAD | <span dir="rtl">درهم</span>, `DH`, `Dhs`: a plain dirham, settled by the country (see above) |
 | `KWD` | <span dir="rtl">دينار كويتي</span>, <span dir="rtl">د.ك</span> |
 | `BHD` | <span dir="rtl">دينار بحريني</span>, <span dir="rtl">د.ب</span> |
 | `IQD` | <span dir="rtl">دينار عراقي</span>, <span dir="rtl">د.ع</span> |
@@ -528,11 +595,12 @@ The normalization and digit functions come from [arabic-kit](https://github.com/
 
 **Three-decimal currencies.** JOD, KWD, BHD and OMR have 1,000 fils or baisa. For these, a comma before exactly three digits is a decimal sign, so `8,320` is 8.320 and not 8,320. This repairs a common vision model habit of writing <span dir="rtl">٫</span> as a comma.
 
-**Warnings.** `no total found`, `no date found`, and `tax is larger than the total; check the numbers`.
+**Warnings.** `no total found`, `no date found`, `tax is larger than the total; check the numbers`, and, when a plain dirham cannot be settled, the same text as `currencyNote`, which says whether the text points to no country or to both.
 
 **CSV.**
 
 - The columns are `date,merchant,total,tax,currency,file`.
+- The `currency` cell holds the code. When the currency is not settled, such as a plain dirham without a country, it holds the word as written (for example <span dir="rtl">درهم</span>) instead.
 - Every cell is quoted. Line breaks inside a cell become spaces.
 - **Formula protection:** a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, also after spaces or a line break, gets a `'` in front, so a spreadsheet shows it as text and does not run it as a formula. OCR text is untrusted input, and a scanned document could contain a formula on purpose.
 - A file made with `--csv` starts with a UTF-8 byte order mark (BOM) and uses Windows line endings, so Excel opens the Arabic correctly. `--format csv` on the screen has no BOM.
@@ -582,6 +650,8 @@ tesseract 5.5.3.20260724 (ara, psm 6) 85.6
   total: '3.770',
   tax: '0.520',
   currency: 'JOD',
+  currencyText: 'دينار',
+  currencyNote: null,
   warnings: []
 }
 ```
@@ -616,7 +686,8 @@ Main exports:
 | `makePdf(engine, paths, outFile)` | Makes a searchable PDF (Tesseract only). Returns `{ pages, bytes }` |
 | `cleanText(text, { digits, normalize, reversed })` | The post-processing steps. Returns `{ text, reversedFixed }` |
 | `fixReversedLine`, `fixReversedWords`, `looksReversed`, `reversedScore` | The reversed-text helpers, one line or one text at a time |
-| `extractReceipt(text, { defaultCurrency })` | Receipt fields from text. Returns `{ date, merchant, total, tax, currency, warnings }` |
+| `extractReceipt(text, { defaultCurrency, country })` | Receipt fields from text. `country` is `"AE"` or `"MA"`; any other value throws a `RangeError` (`Unknown country: SA. Use AE or MA`). Returns `{ date, merchant, total, tax, currency, currencyText, currencyNote, warnings }` |
+| `countryMarkers(text)`, `COUNTRIES` | The signs of each country found in a text, as `{ AE: [...], MA: [...] }`, and the accepted country codes, `["AE", "MA"]` |
 | `parseAmount`, `parseDate` | Read one amount or one date |
 | `csvRow`, `csvCell`, `csvHeader`, `CSV_COLUMNS` | Safe CSV output |
 | `score(reference, hypothesis, { normalized })` | CER and WER of one text against the true text |
@@ -652,7 +723,8 @@ What arabic-ocr does not control: Tesseract itself, the model server and the mod
 - **No image clean-up.** arabic-ocr does not straighten, crop or sharpen images. Tilted and noisy scans lose accuracy.
 - **Vision models can invent text**, write words in reverse order, and drop diacritics. They also give no confidence and no word positions, so they cannot make searchable PDFs.
 - **Tesseract is weak on Arabic-Indic digits** and on diacritics.
-- **Receipts:** only date, shop name, total, tax and currency. No line items and no tax numbers. A plain <span dir="rtl">دينار</span>, <span dir="rtl">ريال</span> or <span dir="rtl">درهم</span> is taken as JOD, SAR or AED; a Moroccan dirham comes out as AED.
+- **Receipts:** only date, shop name, total, tax and currency. No line items and no tax numbers. A plain <span dir="rtl">دينار</span> or <span dir="rtl">ريال</span> is taken as JOD or SAR. A plain <span dir="rtl">درهم</span> without a country or signs of one stays unknown.
+- **Dirham country signs are plain words.** A city name counts wherever it appears, so <span dir="rtl">العين</span> ("the eye") on an optician's receipt counts as a sign of the UAE. Set the country when in doubt.
 - **The searchable PDF text layer** came out in visual order with pypdf; other readers were not checked.
 - **The accuracy numbers** come from 14 clean computer-rendered images. Measure on your own documents with `bench` before you rely on the results.
 
