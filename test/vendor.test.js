@@ -9,7 +9,7 @@ const UPSTREAM = { "text.js": "2b15ee31426e1ddd2f585e987c426d65253710a714056f545
 
 for (const [file, hash] of Object.entries(UPSTREAM)) {
   test(`vendored arabic-kit ${file} equals arabic-kit v0.1.2`, () => {
-    const text = readFileSync(new URL(`../src/vendor/arabic-kit/${file}`, import.meta.url), "utf8").replace(/^﻿/, "").replace(/\r\n/g, "\n");
+    const text = readFileSync(new URL(`../src/vendor/arabic-kit/${file}`, import.meta.url), "utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     assert.equal(createHash("sha256").update(text, "utf8").digest("hex"), hash);
   });
 }
