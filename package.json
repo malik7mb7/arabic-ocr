@@ -1,0 +1,45 @@
+{
+  "name": "arabic-ocr",
+  "version": "0.1.0",
+  "description": "Read Arabic text from scanned pages and photos on your own machine, with Tesseract or a local vision model, and clean the result. Receipts to CSV. Zero dependencies.",
+  "keywords": [
+    "arabic",
+    "ocr",
+    "tesseract",
+    "ollama",
+    "vision-language-model",
+    "rtl",
+    "receipt",
+    "searchable-pdf",
+    "offline",
+    "privacy",
+    "cer"
+  ],
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "malik7mb7",
+  "homepage": "https://github.com/malik7mb7/arabic-ocr#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malik7mb7/arabic-ocr.git"
+  },
+  "bin": {
+    "arabic-ocr": "bin/arabic-ocr.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin/",
+    "src/"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\" \"scripts/*.test.mjs\"",
+    "bench": "node bin/arabic-ocr.js bench testset/images",
+    "readme:check": "node scripts/readme-check.mjs README.md"
+  }
+}

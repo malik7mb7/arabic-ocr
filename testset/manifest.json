@@ -1,0 +1,114 @@
+[
+  {
+    "id": "01-sentence-arial",
+    "font": "Arial",
+    "sizePx": 28,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "02-sentence-tahoma",
+    "font": "Tahoma",
+    "sizePx": 26,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "03-paragraph-times",
+    "font": "Times New Roman",
+    "sizePx": 30,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 3
+  },
+  {
+    "id": "04-paragraph-traditional",
+    "font": "Traditional Arabic",
+    "sizePx": 34,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 2
+  },
+  {
+    "id": "05-indic-digits",
+    "font": "Arial",
+    "sizePx": 28,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "06-latin-digits",
+    "font": "Tahoma",
+    "sizePx": 26,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "07-mixed-english",
+    "font": "Arial",
+    "sizePx": 26,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "08-diacritics",
+    "font": "Traditional Arabic",
+    "sizePx": 40,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  },
+  {
+    "id": "09-receipt-jod",
+    "font": "Arial",
+    "sizePx": 24,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 7
+  },
+  {
+    "id": "10-receipt-sar-indic",
+    "font": "Tahoma",
+    "sizePx": 24,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 6
+  },
+  {
+    "id": "11-small-font",
+    "font": "Arial",
+    "sizePx": 14,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 2
+  },
+  {
+    "id": "12-noisy-rotated",
+    "font": "Simplified Arabic",
+    "sizePx": 30,
+    "rotateDeg": 1.5,
+    "noise": 0.03,
+    "lines": 2
+  },
+  {
+    "id": "13-noisy-receipt",
+    "font": "Arial",
+    "sizePx": 24,
+    "rotateDeg": -1.0,
+    "noise": 0.02,
+    "lines": 5
+  },
+  {
+    "id": "14-majalla",
+    "font": "Sakkal Majalla",
+    "sizePx": 38,
+    "rotateDeg": 0,
+    "noise": 0,
+    "lines": 1
+  }
+]
