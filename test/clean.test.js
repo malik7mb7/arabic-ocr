@@ -8,9 +8,9 @@ const testset = new URL("../testset/images/", import.meta.url);
 
 test("direction marks that tesseract puts around numbers are removed (real output)", () => {
   const raw = fixture("tesseract-05-indic-digits.txt");
-  assert.match(raw, /‎/);
+  assert.match(raw, /\u200E/);
   const { text } = cleanText(raw);
-  assert.doesNotMatch(text, /[‎‏؜‪-‮⁦-⁩]/);
+  assert.doesNotMatch(text, /[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/);
   assert.match(text, /^رقم الطلب/);
 });
 

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
     steps:
       - uses: actions/checkout@v5
@@ -26,3 +26,20 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
       - run: npm run readme:check
+
+  tesseract:
+    # The tests above use a stand-in program. This job runs the real Tesseract once.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-ara
+      - run: node bin/arabic-ocr.js doctor
+      - run: node bin/arabic-ocr.js read testset/images/01-sentence-arial.png --out read.txt
+      - run: cat read.txt && grep -q "المكتبة" read.txt
+      - run: node bin/arabic-ocr.js receipt testset/images/09-receipt-jod.png

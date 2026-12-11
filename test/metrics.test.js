@@ -21,7 +21,7 @@ test("score gives CER and WER against the true text", () => {
 });
 
 test("line breaks, spaces and direction marks do not count as errors", () => {
-  assert.equal(score("سطر\nثان", "سطر   ثان‎\n\n").cer, 0);
+  assert.equal(score("سطر\nثان", "سطر   ثان\u200E\n\n").cer, 0);
 });
 
 test("normalized comparison ignores diacritics, letter forms and digit style", () => {

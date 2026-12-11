@@ -90,7 +90,7 @@ export function fixReversedWords(line) {
   return body.split(/\s+/).reverse().join(" ") + end;
 }
 
-const SPACES_IN_LINE = /[\t\v\f    -   　]+/g;
+const SPACES_IN_LINE = /[\t\v\f \u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+/g;
 
 /**
  * Clean OCR output. Options:

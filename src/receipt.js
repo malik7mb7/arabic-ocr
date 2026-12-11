@@ -11,11 +11,13 @@ const key = (s) => normalize(s, { taaMarbuta: true, hamza: true }).toLowerCase()
 const latin = (words) => `(?<![a-z])(?:${words})(?![a-z])`;
 const TOTAL = new RegExp(`الاجمالي|اجمالي|المجموع الكلي|المبلغ المطلوب|المطلوب|الصافي|${latin("grand total|total|net amount|amount due")}`, "u");
 const TOTAL_WEAK = /المجموع|مجموع/u;
-// Lines that name a total but hold something else: a subtotal, or a count of items.
-const NOT_TOTAL = new RegExp(`الفرعي|فرعي|قبل الضريبه|عدد|الكميه|كميه|${latin("subtotal|sub-total|sub total|before tax|total items?|items? total|number of items|no\\.? of items|item count|qty|quantity|total pieces|pieces")}`, "u");
+// Lines that name a total but hold something else: a subtotal, a count of items, or the cash paid and the change.
+const NOT_TOTAL = new RegExp(`الفرعي|فرعي|قبل الضريبه|عدد|الكميه|كميه|المدفوع|مدفوع|نقدا|الباقي|المتبقي|${latin("subtotal|sub-total|sub total|before tax|total items?|items? total|number of items|no\\.? of items|item count|qty|quantity|total pieces|pieces|paid|tendered|cash|change")}`, "u");
 // "Tax" alone, or the abbreviation ض.م standing alone (not the end of بيض followed by مزارع).
 const TAX = new RegExp(`ضريبه|(?<!\\p{L})ض\\s?\\.?\\s?م(?!\\p{L})|${latin("vat|tax")}`, "u");
 // A total that includes tax is the total; "Total VAT" or اجمالي الضريبه is the tax.
+// A tax line that holds a number, not an amount: the VAT registration number, the tax invoice number.
+const TAX_ID = new RegExp(`رقم|تسجيل|فاتوره|${latin("invoice|no\\.?|number|reg|registration|trn|id")}`, "u");
 const INCLUSIVE = new RegExp(`شامل|مع الضريبه|بعد الضريبه|${latin("incl|incl\\.|including|inc|inclusive")}`, "u");
 const DATE_HINT = new RegExp(`التاريخ|تاريخ|${latin("date")}`, "u");
 const SKIP_MERCHANT = new RegExp(`فاتوره|ايصال|التاريخ|تاريخ|رقم|هاتف|الرقم الضريبي|${latin("receipt|invoice|date|no\\.|tel")}`, "u");
@@ -156,7 +158,7 @@ function prepare(text) {
 }
 
 // A number: digits with separators, or groups of three digits split by spaces followed by decimals ("1 250,00").
-const NUMBER = /\d{1,3}(?:[   ]\d{3})+[.,]\d{1,3}(?!\d)|\d+(?:[.,]\d+)*/g;
+const NUMBER = /\d{1,3}(?:[ \u00A0\u202F]\d{3})+[.,]\d{1,3}(?!\d)|\d+(?:[.,]\d+)*/g;
 
 // Currencies with 1000 minor units (fils, baisa): "8,320" is then 8.320, not 8320.
 const THREE_DECIMALS = new Set(["JOD", "KWD", "BHD", "OMR"]);
@@ -167,7 +169,7 @@ const THREE_DECIMALS = new Set(["JOD", "KWD", "BHD", "OMR"]);
  */
 export function parseAmount(raw, { threeDecimals = false } = {}) {
   let s = prepare(raw).trim();
-  if (/^\d{1,3}(?:[   ]\d{3})+[.,]\d{1,3}$/.test(s)) s = s.replace(/[   ]/g, "");
+  if (/^\d{1,3}(?:[ \u00A0\u202F]\d{3})+[.,]\d{1,3}$/.test(s)) s = s.replace(/[ \u00A0\u202F]/g, "");
   if (!/^\d+(?:[.,]\d+)*$/.test(s)) return null;
   const dots = (s.match(/\./g) ?? []).length;
   const commas = (s.match(/,/g) ?? []).length;
@@ -195,8 +197,10 @@ function amountsOn(line, threeDecimals) {
   const out = [];
   const s = prepare(line);
   for (const m of s.matchAll(NUMBER)) {
+    // A rate is "15%", "15 %" or "%15". In "VAT 15% 15.00" the second number is the amount: a sign
+    // before a number counts only when it touches it.
     const after = s.slice(m.index + m[0].length).trimStart();
-    const before = s.slice(0, m.index).trimEnd();
+    const before = s.slice(0, m.index);
     if (after.startsWith("%") || after.startsWith("٪") || before.endsWith("%") || before.endsWith("٪")) continue;
     const v = parseAmount(m[0], { threeDecimals });
     if (v !== null) out.push({ value: v, index: m.index });
@@ -292,11 +296,20 @@ export function extractReceipt(text, { defaultCurrency = null, country = null } 
   }
   if (!total) warnings.push("no total found");
 
+  // The first tax line with a plausible amount. A registration or invoice number, a subtotal before tax,
+  // a whole number of 7 or more digits, or an amount larger than the total is not the tax.
   let tax = null;
+  let tooLarge = false;
   for (const { line, k } of keyed) {
-    if (!TAX.test(k) || ((TOTAL.test(k) || TOTAL_WEAK.test(k)) && INCLUSIVE.test(k))) continue;
-    tax = pickAmount(line, three);
-    if (tax) break;
+    if (!TAX.test(k) || TAX_ID.test(k) || NOT_TOTAL.test(k) || ((TOTAL.test(k) || TOTAL_WEAK.test(k)) && INCLUSIVE.test(k))) continue;
+    const v = pickAmount(line, three);
+    if (!v || /^\d{7,}$/.test(v)) continue;
+    if (total && Number(v) > Number(total)) {
+      tooLarge = true;
+      continue;
+    }
+    tax = v;
+    break;
   }
 
   let merchant = null;
@@ -307,7 +320,7 @@ export function extractReceipt(text, { defaultCurrency = null, country = null } 
     break;
   }
 
-  if (total && tax && Number(tax) > Number(total)) warnings.push("tax is larger than the total; check the numbers");
+  if (!tax && tooLarge) warnings.push("the tax line holds an amount larger than the total, so no tax was taken; check the numbers");
   if (!date) warnings.push("no date found");
   return { date, merchant, total, tax, currency, currencyText, currencyNote, warnings };
 }

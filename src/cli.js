@@ -2,7 +2,7 @@
 
 import { parseArgs } from "node:util";
 import { homedir } from "node:os";
-import { readFile, writeFile, appendFile, stat } from "node:fs/promises";
+import { readFile, writeFile, appendFile, stat, open } from "node:fs/promises";
 import { createEngine, readImages, makePdf, ENGINES } from "./ocr.js";
 import { cleanText, DIGIT_MODES, REVERSED_MODES } from "./clean.js";
 import { extractReceipt, csvRow, csvHeader, CSV_COLUMNS, COUNTRIES } from "./receipt.js";
@@ -49,8 +49,8 @@ Output options:
   --out <file>          Write to a file instead of the screen (needed for pdf)
   --force               Replace --out if it exists
   --csv <file>          receipt: add one row per image to this CSV file (made if missing)
-  --currency <code>     receipt: currency when the text names none, like JOD
-  --country <code>      receipt: AE or MA, the country of a plain dirham (درهم, DH, Dhs):
+  --currency <code>     receipt, bench: currency when the text names none, like JOD
+  --country <code>      receipt, bench: AE or MA, the country of a plain dirham (درهم, DH, Dhs):
                         AE gives AED, MA gives MAD. Without it, the receipt text is searched
                         for signs of the country; if there are none, the currency stays unknown
   --json                bench and doctor: print JSON
@@ -61,7 +61,7 @@ Environment variables:
   ARABIC_OCR_TESSERACT  Full path to the tesseract program (same as --tesseract)
   ARABIC_OCR_API_KEY    Key sent to the local model server, if it needs one
   ARABIC_OCR_TEMP       Folder for temporary copies (Windows: needed when the temp path is not plain A-Z)
-  ARABIC_OCR_COUNTRY    receipt: default for --country (AE or MA); --country takes precedence
+  ARABIC_OCR_COUNTRY    receipt, bench: default for --country (AE or MA); --country takes precedence
 
 Documents stay on this machine: tesseract runs locally, and model servers must be on localhost.`;
 
@@ -189,23 +189,42 @@ function receiptCountry(v, io) {
   return c;
 }
 
+// The options of extractReceipt from --currency, --country and ARABIC_OCR_COUNTRY; receipt and bench share them.
+function receiptOptions(v, io) {
+  if (v.currency !== undefined && !/^[A-Z]{3}$/.test(v.currency)) throw new UsageError("--currency must be a three-letter code like JOD");
+  return { defaultCurrency: v.currency ?? null, country: receiptCountry(v, io) };
+}
+
+async function endsWithLineBreak(path) {
+  const { size } = await stat(path);
+  if (!size) return true;
+  const fh = await open(path, "r");
+  try {
+    const { buffer } = await fh.read(Buffer.alloc(1), 0, 1, size - 1);
+    return buffer[0] === 0x0a || buffer[0] === 0x0d;
+  } finally {
+    await fh.close();
+  }
+}
+
 async function cmdReceipt(files, v, io) {
   const format = v.format ?? "json";
   if (!["json", "csv"].includes(format)) throw new UsageError("--format must be json or csv for receipt");
   if (!files.length) throw new UsageError("receipt needs at least one image");
-  if (v.currency !== undefined && !/^[A-Z]{3}$/.test(v.currency)) throw new UsageError("--currency must be a three-letter code like JOD");
-  const country = receiptCountry(v, io);
+  const receipt = receiptOptions(v, io);
   const engine = await createEngine(engineOptions(v, io));
   const results = await readImages(engine, files, cleanOptions(v));
-  const rows = results.map((r) => ({ ...extractReceipt(r.text, { defaultCurrency: v.currency ?? null, country }), file: r.file }));
+  const rows = results.map((r) => ({ ...extractReceipt(r.text, receipt), file: r.file }));
   for (const r of rows) for (const w of r.warnings) io.stderr.write(`${r.file}: ${w}\n`);
   if (v.csv) {
     if (await exists(v.csv)) {
-      const first = (await readFile(v.csv, "utf8")).replace(/^﻿/, "").split(/\r?\n/)[0];
+      const first = (await readFile(v.csv, "utf8")).replace(/^\uFEFF/, "").split(/\r?\n/)[0];
       if (first !== csvHeader()) throw new UsageError(`${v.csv} has other columns. Expected: ${CSV_COLUMNS.join(",")}`);
+      // A file saved without a final line break would glue the first new row to the last old one.
+      if (!(await endsWithLineBreak(v.csv))) await appendFile(v.csv, "\r\n", "utf8");
     } else {
       // The byte order mark lets Excel open the Arabic text correctly.
-      await writeFile(v.csv, `﻿${csvHeader()}\r\n`, "utf8");
+      await writeFile(v.csv, `\uFEFF${csvHeader()}\r\n`, "utf8");
     }
     await appendFile(v.csv, rows.map((r) => `${csvRow(r)}\r\n`).join(""), "utf8");
     io.stderr.write(`Added ${rows.length} row${rows.length === 1 ? "" : "s"} to ${v.csv}\n`);
@@ -224,7 +243,7 @@ async function readStdin(stdin) {
 async function cmdClean(files, v, io) {
   if (files.length > 1) throw new UsageError("clean takes one file, or none to read standard input");
   const input = files.length && files[0] !== "-" ? await readFile(files[0], "utf8") : await readStdin(io.stdin);
-  const r = cleanText(input.replace(/^﻿/, ""), cleanOptions(v));
+  const r = cleanText(input.replace(/^\uFEFF/, ""), cleanOptions(v));
   if (r.reversedFixed && v.reversed !== "fix") io.stderr.write("Note: the text looked reversed (visual order) and was turned around. Use --reversed keep to stop this.\n");
   await writeOut(v, r.text, io);
   return 0;
@@ -232,8 +251,10 @@ async function cmdClean(files, v, io) {
 
 async function cmdBench(args, v, io) {
   if (args.length !== 1) throw new UsageError("bench needs one folder");
+  const receipt = receiptOptions(v, io);
   const engine = await createEngine(engineOptions(v, io));
   const result = await runBench(engine, args[0], cleanOptions(v), {
+    receipt,
     onRow: (r) => io.stderr.write(`${r.id}: CER ${r.cer}%\n`),
     onSkip: (x) => io.stderr.write(`${x.id}: skipped, ${x.reason}\n`),
   });
@@ -317,6 +338,11 @@ export async function main(argv, io) {
     }
     if (e instanceof InputError || e instanceof EngineError || e.code === "ENOENT" || e.code === "EACCES") {
       io.stderr.write(`Error: ${e.message}\n`);
+      return 1;
+    }
+    // Any other file system error (EISDIR, EPERM, EBUSY ...) is a problem with a path the user gave.
+    if (typeof e.code === "string" && e.code.startsWith("E")) {
+      io.stderr.write(`Cannot use ${e.path ?? "the file"}: ${e.code}\n`);
       return 1;
     }
     throw e;

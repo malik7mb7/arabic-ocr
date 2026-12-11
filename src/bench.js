@@ -33,8 +33,9 @@ const pct = (x) => (x === null || !Number.isFinite(x) ? null : Math.round(x * 10
  * cer/wer (exact) and ncer/nwer (after arabic-kit normalization), as percentages.
  * Samples the engine cannot read, and samples whose true text is empty, are left out and listed in `skipped`.
  * The recognized text gets the same cleaning as with `read` (clean options) before it is scored.
+ * `receipt` holds the options of extractReceipt ({ defaultCurrency, country }), as `receipt` takes them.
  */
-export async function runBench(engine, dir, clean = {}, { onRow, onSkip } = {}) {
+export async function runBench(engine, dir, clean = {}, { onRow, onSkip, receipt = {} } = {}) {
   const samples = await findSamples(dir);
   if (!samples.length) throw new RangeError(`No images with a matching .gt.txt file in ${dir}`);
   const rows = [];
@@ -60,7 +61,7 @@ export async function runBench(engine, dir, clean = {}, { onRow, onSkip } = {}) 
     const row = { id: s.id, cer: pct(exact.cer), wer: pct(exact.wer), ncer: pct(norm.cer), nwer: pct(norm.wer), ms: r.ms, text: r.text };
     if (s.fields) {
       const expected = JSON.parse(await readFile(s.fields, "utf8"));
-      const got = extractReceipt(r.text);
+      const got = extractReceipt(r.text, receipt);
       const wrong = FIELD_KEYS.filter((k) => (expected[k] ?? null) !== (got[k] ?? null)).map((k) => ({ field: k, expected: expected[k] ?? null, got: got[k] ?? null }));
       row.fields = { right: FIELD_KEYS.length - wrong.length, of: FIELD_KEYS.length, wrong };
       sums.fieldsRight += row.fields.right;

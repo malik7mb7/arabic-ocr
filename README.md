@@ -15,7 +15,7 @@ Then it fixes the problems that Arabic OCR output usually has, and turns the tex
 - **Accuracy you can check.** Measures character and word error rates (CER and WER) on a folder of images with their true texts, including your own.
 - **Private by design.** arabic-ocr uploads nothing. Model servers must be on localhost, and cloud models and proxy setups are refused. See [Privacy](#privacy) for what a local server can still do.
 
-> **Status:** version 0.1.1. The package is not published to npm. Clone the repository and run it from there.
+> **Status:** version 0.1.2. The package is not published to npm. Clone the repository and run it from there. The tests pass in CI on Ubuntu, Windows and macOS with Node.js 22 and 24, using a stand-in for Tesseract; one more Ubuntu job runs the real Tesseract 5 on two test images. The vision engine is tested only against a fake local server.
 
 ## Quick start
 
@@ -391,7 +391,7 @@ echo "أَحْمَـــد ذهبَ إلى المدرسةِ" | arabic-ocr clean 
 احمد ذهب الي المدرسة
 ```
 
-`--digits` changes digits only. The Arabic decimal sign <span dir="rtl">٫</span> stays as it is; `receipt` reads it as a decimal point.
+With `--digits latin`, the Arabic decimal sign <span dir="rtl">٫</span> becomes `.` and the thousands sign <span dir="rtl">٬</span> becomes `,`, but only between two digits. With `--digits arabic`, only the digits change. `receipt` reads <span dir="rtl">٫</span> as a decimal point in any case.
 
 ### bench: measure accuracy
 
@@ -430,7 +430,7 @@ Engine: tesseract 5.5.3.20260724 (ara, psm 6)
 | **All** | **8 of 15** | |
 ```
 
-`--json` prints the full result, including each recognized text. The bench uses the same engine and text options as `read`, so you can compare settings, for example `--psm 3`, `--lang ara+eng` or `--engine ollama`.
+`--json` prints the full result, including each recognized text. The bench uses the same engine and text options as `read`, and the same `--country` and `--currency` as `receipt`, so you can compare settings, for example `--psm 3`, `--lang ara+eng` or `--engine ollama`.
 
 To measure on your own documents, make a folder with pairs of files:
 
@@ -506,8 +506,8 @@ arabic-ocr read page-1.png page-2.png
 | `--out <file>` | screen | Write to a file. Needed for `pdf` |
 | `--force` | off | Replace the `--out` file if it exists |
 | `--csv <file>` | | receipt: add one row per image to this CSV file |
-| `--currency <code>` | | receipt: currency when the text names none, such as `JOD`. Does not settle a plain dirham |
-| `--country <code>` | | receipt: `AE` or `MA`, the country of a plain dirham. AE gives AED, MA gives MAD. See [Dirham: UAE or Morocco](#dirham-uae-or-morocco) |
+| `--currency <code>` | | receipt, bench: currency when the text names none, such as `JOD`. Does not settle a plain dirham |
+| `--country <code>` | | receipt, bench: `AE` or `MA`, the country of a plain dirham. AE gives AED, MA gives MAD. See [Dirham: UAE or Morocco](#dirham-uae-or-morocco) |
 | `--json` | off | bench and doctor: print JSON |
 | `-h`, `--help` | | Show the help |
 | `-v`, `--version` | | Show the version |
@@ -521,7 +521,7 @@ Environment variables:
 | `ARABIC_OCR_TESSERACT` | Full path to the tesseract program, when it is not on `PATH` or in the usual Windows folder. `--tesseract` takes precedence |
 | `ARABIC_OCR_API_KEY` | Bearer key for a local model server that needs one. Sent only to that server |
 | `ARABIC_OCR_TEMP` | Folder for the temporary copies Tesseract works on. On Windows, Tesseract cannot write to a path with letters outside A-Z, such as a temp folder under an Arabic user name; arabic-ocr then stops and asks you to set this to a plain path such as `C:\ocr-temp` |
-| `ARABIC_OCR_COUNTRY` | receipt: default country for a plain dirham, `AE` or `MA`. `--country` takes precedence |
+| `ARABIC_OCR_COUNTRY` | receipt, bench: default country for a plain dirham, `AE` or `MA`. `--country` takes precedence |
 
 Tesseract is looked for in this order: `--tesseract`, `ARABIC_OCR_TESSERACT`, `tesseract` on `PATH`, and then `C:\Program Files\Tesseract-OCR` and `C:\Program Files (x86)\Tesseract-OCR` on Windows.
 
@@ -562,8 +562,8 @@ The normalization and digit functions come from [arabic-kit](https://github.com/
 |---|---|
 | `date` | The first date on a line that mentions a date (<span dir="rtl">التاريخ</span>, `date`), otherwise the first date anywhere. Written as `YYYY-MM-DD`. A two-digit year (`01/03/26`, read as 2026) is accepted only on a line that mentions a date |
 | `merchant` | The first line with at least three letters and no digits that is not a heading such as <span dir="rtl">فاتورة</span>, <span dir="rtl">إيصال</span>, `receipt` or a phone or tax number |
-| `total` | The last line that says <span dir="rtl">الإجمالي</span>, <span dir="rtl">المجموع الكلي</span>, <span dir="rtl">المطلوب</span>, <span dir="rtl">الصافي</span>, `total`, `grand total`, `net amount` or `amount due`. On that line, the number just before the currency is taken, else the number just after it, else the last number. Skipped: subtotals, counts (`Total items`, <span dir="rtl">عدد الأصناف</span>) and tax totals (`Total VAT`, <span dir="rtl">إجمالي الضريبة</span>), unless the line says the tax is included (<span dir="rtl">شامل الضريبة</span>, `incl. VAT`). Plain <span dir="rtl">المجموع</span> is used only when none of these is found |
-| `tax` | The amount on the first line that says <span dir="rtl">ضريبة</span>, <span dir="rtl">ض.م</span>, `VAT` or `tax` as a whole word (so `taxi` and <span dir="rtl">بيض مزارع</span> do not count), and is not a total that includes tax. Percentages such as `16%` are ignored |
+| `total` | The last line that says <span dir="rtl">الإجمالي</span>, <span dir="rtl">المجموع الكلي</span>, <span dir="rtl">المطلوب</span>, <span dir="rtl">الصافي</span>, `total`, `grand total`, `net amount` or `amount due`. On that line, the number just before the currency is taken, else the number just after it, else the last number. Skipped: subtotals, counts (`Total items`, <span dir="rtl">عدد الأصناف</span>), the cash paid and the change (`Total paid`, `Cash`, `Change`, <span dir="rtl">المدفوع</span>, <span dir="rtl">الباقي</span>) and tax totals (`Total VAT`, <span dir="rtl">إجمالي الضريبة</span>), unless the line says the tax is included (<span dir="rtl">شامل الضريبة</span>, `incl. VAT`). Plain <span dir="rtl">المجموع</span> is used only when none of these is found |
+| `tax` | The amount on the first line that says <span dir="rtl">ضريبة</span>, <span dir="rtl">ض.م</span>, `VAT` or `tax` as a whole word (so `taxi` and <span dir="rtl">بيض مزارع</span> do not count), and is not a total that includes tax. Percentages such as `16%`, `16 %` and `%16` are ignored, so in `VAT 15% 15.00` the amount is `15.00`. Skipped: lines with a registration or invoice number (<span dir="rtl">رقم</span>, <span dir="rtl">تسجيل</span>, <span dir="rtl">فاتورة</span>, `No.`, `number`, `Reg`, `TRN`, `ID`, `invoice`), subtotals before tax, whole numbers of 7 or more digits, and amounts larger than the total; the next tax line is then tried |
 | `currency` | The currency named first in the text (see below), otherwise `--currency`. A plain dirham is settled by the country, or stays `null`. `currencyText` holds the currency as written, and `currencyNote` explains a plain dirham |
 
 **Dates are read day first.** `14/02/2026`, `14-02-2026` and `14.02.2026` are 14 February 2026. A year-first date such as `2026-02-14` is also read. A month-first (US) date such as `02/14/2026` is not a valid day-first date, so the field stays empty; a date such as `03/04/2026` is read as 3 April. Arabic-Indic digits are read too. Impossible dates such as 31 February are rejected.
@@ -595,7 +595,7 @@ Signs of both countries, or none, leave `currency` empty. An explicit sign on th
 
 **Three-decimal currencies.** JOD, KWD, BHD and OMR have 1,000 fils or baisa. For these, a comma before exactly three digits is a decimal sign, so `8,320` is 8.320 and not 8,320. This repairs a common vision model habit of writing <span dir="rtl">٫</span> as a comma.
 
-**Warnings.** `no total found`, `no date found`, `tax is larger than the total; check the numbers`, and, when a plain dirham cannot be settled, the same text as `currencyNote`, which says whether the text points to no country or to both.
+**Warnings.** `no total found`, `no date found`, `the tax line holds an amount larger than the total, so no tax was taken; check the numbers`, and, when a plain dirham cannot be settled, the same text as `currencyNote`, which says whether the text points to no country or to both.
 
 **CSV.**
 
@@ -691,7 +691,7 @@ Main exports:
 | `parseAmount`, `parseDate` | Read one amount or one date |
 | `csvRow`, `csvCell`, `csvHeader`, `CSV_COLUMNS` | Safe CSV output |
 | `score(reference, hypothesis, { normalized })` | CER and WER of one text against the true text |
-| `runBench(engine, folder, cleanOptions)`, `formatBench(result)` | The `bench` command as functions |
+| `runBench(engine, folder, cleanOptions, { receipt })`, `formatBench(result)` | The `bench` command as functions. `receipt` holds the `extractReceipt` options (`defaultCurrency`, `country`) |
 | `inspectImage`, `sniff` | Check an image file and find its type from its first bytes |
 | `isLoopbackUrl(url)` | True only for addresses on this machine |
 | `findTesseract`, `listLanguages`, `listVisionModels` | What `doctor` uses |
@@ -723,7 +723,7 @@ What arabic-ocr does not control: Tesseract itself, the model server and the mod
 - **No image clean-up.** arabic-ocr does not straighten, crop or sharpen images. Tilted and noisy scans lose accuracy.
 - **Vision models can invent text**, write words in reverse order, and drop diacritics. They also give no confidence and no word positions, so they cannot make searchable PDFs.
 - **Tesseract is weak on Arabic-Indic digits** and on diacritics.
-- **Receipts:** only date, shop name, total, tax and currency. No line items and no tax numbers. A plain <span dir="rtl">دينار</span> or <span dir="rtl">ريال</span> is taken as JOD or SAR. A plain <span dir="rtl">درهم</span> without a country or signs of one stays unknown.
+- **Receipts:** only date, shop name, total, tax and currency. No line items and no tax numbers: a VAT registration number or tax invoice number is never read as the tax amount. A plain <span dir="rtl">دينار</span> or <span dir="rtl">ريال</span> is taken as JOD or SAR. A plain <span dir="rtl">درهم</span> without a country or signs of one stays unknown.
 - **Dirham country signs are plain words.** A city name counts wherever it appears, so <span dir="rtl">العين</span> ("the eye") on an optician's receipt counts as a sign of the UAE. Set the country when in doubt.
 - **The searchable PDF text layer** came out in visual order with pypdf; other readers were not checked.
 - **The accuracy numbers** come from 14 clean computer-rendered images. Measure on your own documents with `bench` before you rely on the results.

@@ -30,7 +30,7 @@ test("help, version and wrong usage", async () => {
 
 test("read prints clean text; several files get a header each", async () => {
   const dir = tempDir();
-  const a = fakeImage(dir, "a.png", "سطر ‏أول ٣");
+  const a = fakeImage(dir, "a.png", "سطر \u200Fأول ٣");
   const b = fakeImage(dir, "b.png", "سطر ثان");
   const one = await run(["read", a, "--digits", "latin"]);
   assert.equal(one.code, 0);
@@ -99,7 +99,7 @@ test("receipt prints fields as JSON and adds rows to a CSV file", async () => {
   assert.equal((await run(["receipt", img, "--csv", csv])).code, 0);
   assert.equal((await run(["receipt", img, "--csv", csv])).code, 0);
   const lines = readFileSync(csv, "utf8").split("\r\n");
-  assert.equal(lines[0], "﻿date,merchant,total,tax,currency,file");
+  assert.equal(lines[0], "\uFEFFdate,merchant,total,tax,currency,file");
   assert.equal(lines.length, 4);
   assert.match(lines[1], /^"2026-02-14","مخبز المثال","3\.770","0\.520","JOD",/);
 
@@ -162,7 +162,7 @@ test("receipt: an unknown country code is a usage error", async () => {
 });
 
 test("clean reads standard input or a file", async () => {
-  const r = await run(["clean", "--digits", "latin"], { stdin: "﻿نص‎ ١٢\r\n" });
+  const r = await run(["clean", "--digits", "latin"], { stdin: "\uFEFFنص\u200E ١٢\r\n" });
   assert.equal(r.out, "نص 12\n");
   const dir = tempDir();
   const file = join(dir, "in.txt");
@@ -226,7 +226,7 @@ test("bench leaves out a sample whose true text is empty and never prints Infini
   fakeImage(set, "a.png", "الكتاب صديق");
   writeFileSync(join(set, "a.gt.txt"), "الكتاب صديق\n");
   fakeImage(set, "blank.png", "نص مختلق تماما");
-  writeFileSync(join(set, "blank.gt.txt"), "﻿ \n");
+  writeFileSync(join(set, "blank.gt.txt"), "\uFEFF \n");
   const r = await run(["bench", set]);
   assert.equal(r.code, 0);
   assert.doesNotMatch(r.out, /Infinity|NaN/);
@@ -266,4 +266,42 @@ test("bench skips image types a vision engine does not take, with a message", as
   const all = await runBench(tess, set);
   assert.deepEqual(all.rows.map((r) => r.id), ["a", "b", "c"]);
   assert.deepEqual(all.skipped, []);
+});
+
+test("an output path that is a folder is a short error, not a stack trace", async () => {
+  const dir = tempDir();
+  const img = fakeImage(dir, "r.png", "نص");
+  const r = await run(["read", img, "--out", dir, "--force"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /^Cannot use .*: EISDIR\n$/);
+});
+
+test("--csv starts a new line when the file does not end with one", async () => {
+  const dir = tempDir();
+  const img = fakeImage(dir, "r.png", "متجر\nالتاريخ: 14/02/2026\nالإجمالي: 5.000 دينار");
+  const csv = join(dir, "expenses.csv");
+  writeFileSync(csv, '\uFEFFdate,merchant,total,tax,currency,file\r\n"2026-01-01","a","1.000","","JOD","x.png"');
+  assert.equal((await run(["receipt", img, "--csv", csv])).code, 0);
+  const lines = readFileSync(csv, "utf8").split("\r\n");
+  assert.equal(lines.length, 4);
+  assert.match(lines[1], /"x\.png"$/);
+  assert.match(lines[2], /^"2026-02-14","متجر","5\.000"/);
+});
+
+test("bench reads receipt fields with the same --country and --currency as receipt", async () => {
+  const dir = tempDir();
+  const set = join(dir, "set");
+  mkdirSync(set);
+  fakeImage(set, "d.png", "متجر\nالتاريخ: 01/01/2026\nالإجمالي: 2.00 درهم");
+  writeFileSync(join(set, "d.gt.txt"), "متجر\nالتاريخ: 01/01/2026\nالإجمالي: 2.00 درهم\n");
+  writeFileSync(join(set, "d.fields.json"), JSON.stringify({ date: "2026-01-01", merchant: "متجر", total: "2.00", tax: null, currency: "MAD" }));
+  fakeImage(set, "e.png", "متجر\nالتاريخ: 01/01/2026\nالإجمالي: 3.000");
+  writeFileSync(join(set, "e.gt.txt"), "متجر\nالتاريخ: 01/01/2026\nالإجمالي: 3.000\n");
+  writeFileSync(join(set, "e.fields.json"), JSON.stringify({ date: "2026-01-01", merchant: "متجر", total: "3.000", tax: null, currency: "JOD" }));
+  const plain = JSON.parse((await run(["bench", set, "--json"])).out);
+  assert.equal(plain.total.fields.right, 8);
+  const set2 = JSON.parse((await run(["bench", set, "--json", "--country", "MA", "--currency", "JOD"])).out);
+  assert.equal(set2.total.fields.right, 10);
+  assert.equal((await run(["bench", set, "--country", "SA"])).code, 2);
+  assert.equal((await run(["bench", set, "--currency", "dinar"])).code, 2);
 });

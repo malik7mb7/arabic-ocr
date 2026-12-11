@@ -88,7 +88,9 @@ test("missing fields are null with warnings, nothing is guessed", () => {
   assert.equal(got.total, null);
   assert.equal(got.date, null);
   assert.deepEqual(got.warnings, ["no total found", "no date found"]);
-  assert.match(extractReceipt("متجر\nالإجمالي: 1.000\nضريبة: 5.000").warnings.join(), /tax is larger/);
+  const big = extractReceipt("متجر\nالإجمالي: 1.000\nضريبة: 5.000");
+  assert.equal(big.tax, null);
+  assert.match(big.warnings.join(), /larger than the total, so no tax was taken/);
 });
 
 test("CSV cells are quoted and cannot start a spreadsheet formula", () => {
@@ -296,4 +298,38 @@ test("CSV: an unknown dirham keeps the word as written in the currency cell", ()
   const r = { ...extractReceipt(PLAIN), file: "r.png" };
   assert.equal(csvRow(r), '"2026-03-01","متجر المثال","50.00","","درهم","r.png"');
   assert.equal(csvRow({ ...extractReceipt(PLAIN, { country: "MA" }), file: "r.png" }), '"2026-03-01","متجر المثال","50.00","","MAD","r.png"');
+});
+
+test("a VAT registration number or an invoice number is not taken as the tax", () => {
+  const sa = extractReceipt("مطعم الريف\nرقم تسجيل ضريبة القيمة المضافة: 310123456700003\nالتاريخ: 14/02/2026\nالمجموع قبل الضريبة 100.00\nضريبة القيمة المضافة 15% 15.00\nالإجمالي شامل الضريبة 115.00 ريال");
+  assert.equal(sa.tax, "15.00");
+  assert.equal(sa.total, "115.00");
+  assert.deepEqual(sa.warnings, []);
+  assert.equal(extractReceipt("Shop\nVAT No: 310123456700003\nTotal 115.00 SAR").tax, null);
+  assert.equal(extractReceipt("Shop\nTax Invoice No. 4471\nTotal 115.00 SAR").tax, null);
+  assert.equal(extractReceipt("Shop\nTax Invoice No. 4471\nTotal 115.00 SAR\nVAT 15.00").tax, "15.00");
+  assert.equal(extractReceipt("Shop\nTRN 100234567800003\nTotal 105.00 AED\nVAT 5.00").tax, "5.00");
+  assert.equal(extractReceipt("متجر\nالرقم الضريبي 12345678\nالإجمالي 10.000 دينار\nضريبة المبيعات 1.380").tax, "1.380");
+});
+
+test("a tax larger than the total or a long whole number is skipped for the next tax line", () => {
+  assert.equal(extractReceipt("Shop\nTotal 10.00 SAR\nTax 3101234\nVAT 1.30").tax, "1.30");
+  assert.equal(extractReceipt("Shop\nTotal 10.00 SAR\nTax 50.00\nVAT 1.30").tax, "1.30");
+});
+
+test("a rate and an amount separated by a space: the rate is left out, the amount is read", () => {
+  assert.equal(extractReceipt("Shop\nTotal 115.00 SAR\nVAT 15% 15.00").tax, "15.00");
+  assert.equal(extractReceipt("متجر\nالإجمالي 115.00 ريال\nضريبة القيمة المضافة 15% 15.00").tax, "15.00");
+  assert.equal(extractReceipt("متجر\nالإجمالي شامل الضريبة 15% 115.00").total, "115.00");
+  assert.equal(extractReceipt("Shop\nTotal 115.00 SAR\nVAT %15 15.00").tax, "15.00");
+  assert.equal(extractReceipt("Shop\nTotal 115.00 SAR\nVAT (15%) 15.00").tax, "15.00");
+  assert.equal(extractReceipt("Shop\nTotal 115.00 SAR\nVAT 15 % 15.00").tax, "15.00");
+  assert.equal(extractReceipt("Shop\nTotal 115.00\nVAT 15%").tax, null);
+});
+
+test("the amount paid and the change are not taken for the total", () => {
+  assert.equal(extractReceipt("Shop\nTotal 12.50 USD\nTotal paid 20.00\nChange 7.50").total, "12.50");
+  assert.equal(extractReceipt("Shop\nTotal 12.50 USD\nCash tendered total 20.00").total, "12.50");
+  assert.equal(extractReceipt("متجر\nالإجمالي 12.50 دولار\nالمجموع المدفوع 20.00\nالباقي 7.50").total, "12.50");
+  assert.equal(extractReceipt("متجر\nالإجمالي 12.50 دولار\nالمجموع نقداً 20.00").total, "12.50");
 });

@@ -3,6 +3,27 @@
 All notable changes to arabic-ocr are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.1.2] - 2026-12-11
+
+### Fixed
+
+- `receipt`: a VAT registration number or a tax invoice number is no longer taken as the tax amount. Tax lines that name a number (<span dir="rtl">رقم</span>, <span dir="rtl">تسجيل</span>, <span dir="rtl">فاتورة</span>, `No.`, `number`, `Reg`, `TRN`, `ID`, `invoice`), subtotals before tax, whole numbers of 7 or more digits and amounts larger than the total are skipped, and the next tax line is tried.
+- `receipt`: in `VAT 15% 15.00` the amount is read as the tax. A percent sign before a number now counts only when it touches the number (`%15`), so the amount after a rate is kept. The same fix applies to a total line such as <span dir="rtl">الإجمالي شامل الضريبة 15% 115.00</span>.
+- `receipt`: the cash paid and the change (`Total paid`, `Cash`, `Tendered`, `Change`, <span dir="rtl">المدفوع</span>, <span dir="rtl">نقداً</span>, <span dir="rtl">الباقي</span>, <span dir="rtl">المتبقي</span>) are no longer taken as the total.
+- `receipt --csv`: when the existing file does not end with a line break, one is added before the new rows, so the first new row is not glued to the last old one.
+- `bench` reads receipt fields with the same `--country`, `--currency` and `ARABIC_OCR_COUNTRY` as `receipt`.
+- A file error other than a missing file or a refused permission, such as `--out` naming a folder, prints `Cannot use <path>: <code>` and exits 1 instead of a stack trace.
+- README: the `--digits` note now says what the code does: with `latin`, <span dir="rtl">٫</span> and <span dir="rtl">٬</span> between digits become `.` and `,`; with `arabic`, only the digits change.
+
+### Changed
+
+- The warning `tax is larger than the total` is replaced by `the tax line holds an amount larger than the total, so no tax was taken; check the numbers`, because such an amount is no longer used as the tax.
+- The vendored `src/vendor/arabic-kit/text.js` is now a byte-for-byte copy of arabic-kit v0.1.2, checked by a sha256 test.
+- `scripts/readme-check.mjs` and `docs/RELEASE-CHECKLIST.md` updated from repo-starter v0.1.1. Invisible characters in the source are written as escapes.
+- CI also runs on macOS, and one Ubuntu job installs the real Tesseract and reads two test images.
+
 ## [0.1.1] - 2026-12-11
 
 ### Changed
@@ -21,6 +42,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `countryMarkers(text)` and `COUNTRIES` in the library.
 
 ## [0.1.0] - 2026-12-11
+
+This version was not tagged. Version 0.1.1 followed on the same day.
 
 ### Added
 
